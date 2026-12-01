@@ -81,9 +81,11 @@ def obter_token(creds):
 
 def carregar_registros():
     """Busca todas as atividades direto da API DataJuri (dados sempre atualizados)."""
-    creds = ler_credenciais_zshrc()
-    print("Autenticando na API...")
-    token = obter_token(creds)
+    token = os.getenv("DATAJURI_TOKEN", "").strip()
+    if not token:
+        print("ERRO: variavel DATAJURI_TOKEN nao encontrada no ambiente (~/.zshrc).")
+        sys.exit(1)
+    print("Autenticando na API (token)...")
     headers = {"Authorization": "Bearer " + token}
 
     registros = []
