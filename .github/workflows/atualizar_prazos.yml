@@ -27,17 +27,9 @@ jobs:
         run: |
           pip install requests
 
-      - name: Criar credenciais temporarias
-        run: |
-          echo "export DATAJURI_BASIC_AUTH='${{ secrets.DATAJURI_BASIC_AUTH }}'" >> ~/.zshrc
-          echo "export DATAJURI_USERNAME='${{ secrets.DATAJURI_USERNAME }}'" >> ~/.zshrc
-          echo "export DATAJURI_PASSWORD='${{ secrets.DATAJURI_PASSWORD }}'" >> ~/.zshrc
-
       - name: Consultar API DataJuri e Gerar Dashboard
         env:
-          DATAJURI_BASIC_AUTH: ${{ secrets.DATAJURI_BASIC_AUTH }}
-          DATAJURI_USERNAME: ${{ secrets.DATAJURI_USERNAME }}
-          DATAJURI_PASSWORD: ${{ secrets.DATAJURI_PASSWORD }}
+          DATAJURI_TOKEN: ${{ secrets.DATAJURI_TOKEN }}
         run: |
           python3 gerar_dashboard_prazos_v13.py
           mkdir -p public
