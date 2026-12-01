@@ -15,6 +15,13 @@ import csv
 import html
 import os
 import sys
+import time
+# Forca horario de Brasilia (servidores da nuvem rodam em UTC)
+os.environ["TZ"] = "America/Sao_Paulo"
+try:
+    time.tzset()
+except AttributeError:
+    pass
 import json
 import socket
 import threading
@@ -121,8 +128,7 @@ def carregar_do_csv_local():
 
 def carregar_registros_api():
     """Busca as tarefas na API DataJuri com fallback para o CSV."""
-    creds = ler_credenciais_zshrc()
-    token = obter_token(creds)
+    token = os.getenv("DATAJURI_TOKEN", "").strip()
 
     registros = []
     if token:
