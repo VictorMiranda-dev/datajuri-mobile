@@ -137,15 +137,29 @@ def carregar_registros_api():
         print("[API] Buscando tarefas na API DataJuri...")
         while True:
             params = {"campos": CAMPOS_API, "page": page, "pageSize": 100}
-            try:
-                resp = requests.get(API_URL + "/entidades/Tarefa",
-                                    headers=headers, params=params, timeout=60)
-                if resp.status_code != 200:
-                    print(f"  [API Erro] Página {page} retornou HTTP {resp.status_code}: {resp.text[:200]}")
-                    break
-                dados = resp.json()
-            except Exception as e:
-                print(f"  [API Aviso] Erro de conexão na página {page}: {e}")
+            dados = None
+            for tentativa in range(1, 5):
+                try:
+                    resp = requests.get(API_URL + "/entidades/Tarefa",
+                                        headers=headers, params=params, timeout=90)
+                    if resp.status_code == 200:
+                        dados = resp.json()
+                        break
+                    if resp.status_code == 429:
+                        try:
+                            espera = int(resp.headers.get("Retry-After", "15"))
+                        except ValueError:
+                            espera = 15
+                        print(f"  [API] Página {page}: limite de requisições, aguardando {espera}s...")
+                        time.sleep(min(max(espera, 5), 60))
+                        continue
+                    print(f"  [API Erro] Página {page} HTTP {resp.status_code} (tentativa {tentativa}): {resp.text[:200]}")
+                except Exception as e:
+                    print(f"  [API Aviso] Página {page} tentativa {tentativa}: {e}")
+                time.sleep(3 * tentativa)
+            if dados is None:
+                print(f"  [API ERRO] Página {page} falhou 4 vezes. Busca incompleta descartada; mantendo os últimos dados completos.")
+                registros = []
                 break
 
             linhas = dados.get("rows", [])
