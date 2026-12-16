@@ -140,7 +140,7 @@ def carregar_registros_api():
             dados = None
             for tentativa in range(1, 5):
                 try:
-                    resp = requests.get(API_URL + "/entidades/Tarefa",
+                    resp = requests.get(API_URL + "/entidades/Atividade",
                                         headers=headers, params=params, timeout=90)
                     if resp.status_code == 200:
                         dados = resp.json()
