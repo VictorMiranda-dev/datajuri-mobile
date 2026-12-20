@@ -4,6 +4,7 @@ import csv
 import html
 import os
 import sys
+import time
 import requests
 from collections import Counter
 from datetime import datetime, timedelta
@@ -79,34 +80,105 @@ def obter_token(creds):
     return resp.json().get("access_token")
 
 
+def ler_token_api():
+    """Le o token da nova API DataJuri (djapi_...).
+    Procura, nesta ordem:
+      1) DATAJURI_API_TOKEN no ambiente
+      2) Arquivo .datajuri_token na pasta do script
+      3) ~/.zshrc (fallback para execucao manual)
+    """
+    # 1) ambiente
+    t = (os.environ.get("DATAJURI_API_TOKEN", "") or os.environ.get("DATAJURI_TOKEN", "")).strip()  # DATAJURI_TOKEN = nome usado no GitHub
+    if t:
+        return t
+    # 2) arquivo local na pasta do script
+    try:
+        base = os.path.dirname(os.path.abspath(__file__))
+        caminho = os.path.join(base, ".datajuri_token")
+        if os.path.exists(caminho):
+            with open(caminho, "r", encoding="utf-8") as f:
+                t = f.read().strip()
+            if t:
+                return t
+    except Exception:
+        pass
+    # 3) .zshrc
+    caminho_z = os.path.expanduser("~/.zshrc")
+    if os.path.exists(caminho_z):
+        with open(caminho_z, "r", encoding="utf-8") as f:
+            for linha in f:
+                m = re.match(r'\s*export\s+DATAJURI_API_TOKEN=(.+)', linha)
+                if m:
+                    v = m.group(1).strip()
+                    if " #" in v:
+                        v = v.split(" #", 1)[0].strip()
+                    if len(v) >= 2 and v[0] in "\"'" and v[-1] == v[0]:
+                        v = v[1:-1]
+                    if v:
+                        return v
+    return ""
+
+
 def carregar_registros():
     """Busca todas as atividades direto da API DataJuri (dados sempre atualizados)."""
-    token = os.getenv("DATAJURI_TOKEN", "").strip()
+    token = ler_token_api()
     if not token:
-        print("ERRO: variavel DATAJURI_TOKEN nao encontrada no ambiente (~/.zshrc).")
+        print("ERRO: token da API DataJuri nao encontrado.")
+        print("  Esperado em: DATAJURI_API_TOKEN (env), .datajuri_token (pasta) ou ~/.zshrc")
         sys.exit(1)
-    print("Autenticando na API (token)...")
+    print("Autenticando na nova API DataJuri (Bearer djapi_...)...")
     headers = {"Authorization": "Bearer " + token}
 
+    # Regra do DataJuri desde 18/12/2026: consulta grande exige criterio (periodo de ate 2 anos).
+    # Busca so do mes em diante pelas DUAS datas (fatal e do encarregado) e junta o resultado.
+    # Testado em 19/12/2026: resultado identico a base inteira (833 x 833, zero diferencas).
+    ini_mes = datetime.now().date().replace(day=1).strftime("%d/%m/%Y")
+    criterios = ["data | maior ou igual | " + ini_mes, "prazo_do_encarregado | maior ou igual | " + ini_mes]
     registros = []
-    page = 1
-    print("Buscando tarefas (prazos)...")
-    while True:
-        params = {"campos": CAMPOS_API, "page": page, "pageSize": 100}
-        try:
-            resp = requests.get(API_URL + "/entidades/Tarefa",
-                                 headers=headers, params=params, timeout=120)
-            dados = resp.json()
-        except Exception as e:
-            print("  Aviso: erro na pagina " + str(page) + ": " + str(e))
-            break
+    print("Buscando tarefas (prazos) do mes em diante...")
+    for criterio in criterios:
+      page = 1
+      while True:
+        params = {"campos": CAMPOS_API, "page": page, "pageSize": 100, "criterio": criterio}
+        # Protecao: ate 4 tentativas por pagina; respeita o limite da API (429).
+        # Se uma pagina falhar 4 vezes, a busca inteira e descartada e o painel
+        # anterior (completo) e mantido -- nunca gera painel com dados pela metade.
+        dados = None
+        for tentativa in range(1, 5):
+            try:
+                resp = requests.get(API_URL + "/entidades/Atividade",
+                                     headers=headers, params=params, timeout=120)
+                if resp.status_code == 200:
+                    dados = resp.json()
+                    break
+                if resp.status_code == 429:
+                    try:
+                        espera = int(resp.headers.get("Retry-After", "15"))
+                    except ValueError:
+                        espera = 15
+                    print("  Pagina " + str(page) + ": limite da API, aguardando " + str(espera) + "s...")
+                    time.sleep(min(max(espera, 5), 60))
+                    continue
+                print("  Aviso: pagina " + str(page) + " HTTP " + str(resp.status_code) + " (tentativa " + str(tentativa) + ")")
+            except Exception as e:
+                print("  Aviso: erro na pagina " + str(page) + " (tentativa " + str(tentativa) + "): " + str(e))
+            time.sleep(3 * tentativa)
+        if dados is None:
+            print("ERRO: pagina " + str(page) + " falhou 4 vezes. Busca incompleta DESCARTADA;")
+            print("      o painel anterior (completo) foi mantido sem alteracao.")
+            sys.exit(1)
         linhas = dados.get("rows", [])
         if not linhas:
             break
         registros.extend(linhas)
         print("  Pagina " + str(page) + ": " + str(len(linhas)) + " registros")
         page += 1
+      time.sleep(0.5)
 
+    unicos = {}
+    for r in registros:
+        unicos[r.get("id")] = r   # junta as duas buscas sem repetir
+    registros = list(unicos.values())
     print("Total bruto da API: " + str(len(registros)) + " tarefas")
 
     # --- Filtro de entrada: manter apenas prazos do mes atual em diante ---

@@ -133,42 +133,57 @@ def carregar_registros_api():
     registros = []
     if token:
         headers = {"Authorization": "Bearer " + token}
-        page = 1
-        print("[API] Buscando tarefas na API DataJuri...")
-        while True:
-            params = {"campos": CAMPOS_API, "page": page, "pageSize": 100}
-            dados = None
-            for tentativa in range(1, 5):
-                try:
-                    resp = requests.get(API_URL + "/entidades/Atividade",
-                                        headers=headers, params=params, timeout=90)
-                    if resp.status_code == 200:
-                        dados = resp.json()
-                        break
-                    if resp.status_code == 429:
-                        try:
-                            espera = int(resp.headers.get("Retry-After", "15"))
-                        except ValueError:
-                            espera = 15
-                        print(f"  [API] Página {page}: limite de requisições, aguardando {espera}s...")
-                        time.sleep(min(max(espera, 5), 60))
-                        continue
-                    print(f"  [API Erro] Página {page} HTTP {resp.status_code} (tentativa {tentativa}): {resp.text[:200]}")
-                except Exception as e:
-                    print(f"  [API Aviso] Página {page} tentativa {tentativa}: {e}")
-                time.sleep(3 * tentativa)
-            if dados is None:
-                print(f"  [API ERRO] Página {page} falhou 4 vezes. Busca incompleta descartada; mantendo os últimos dados completos.")
-                registros = []
+        # Regra do DataJuri desde 18/12/2026: consulta grande exige criterio (periodo de ate 2 anos).
+        # Busca so do mes em diante pelas DUAS datas (fatal e do encarregado) e junta o resultado.
+        # Testado em 19/12/2026: identico a base inteira (833 x 833).
+        ini_mes = datetime.now().date().replace(day=1).strftime("%d/%m/%Y")
+        criterios = ["data | maior ou igual | " + ini_mes, "prazo_do_encarregado | maior ou igual | " + ini_mes]
+        print("[API] Buscando tarefas do mes em diante na API DataJuri...")
+        falhou = False
+        for criterio in criterios:
+            page = 1
+            while True:
+                params = {"campos": CAMPOS_API, "page": page, "pageSize": 100, "criterio": criterio}
+                dados = None
+                for tentativa in range(1, 5):
+                    try:
+                        resp = requests.get(API_URL + "/entidades/Atividade",
+                                            headers=headers, params=params, timeout=90)
+                        if resp.status_code == 200:
+                            dados = resp.json()
+                            break
+                        if resp.status_code == 429:
+                            try:
+                                espera = int(resp.headers.get("Retry-After", "15"))
+                            except ValueError:
+                                espera = 15
+                            print(f"  [API] Página {page}: limite de requisições, aguardando {espera}s...")
+                            time.sleep(min(max(espera, 5), 60))
+                            continue
+                        print(f"  [API Erro] Página {page} HTTP {resp.status_code} (tentativa {tentativa}): {resp.text[:200]}")
+                    except Exception as e:
+                        print(f"  [API Aviso] Página {page} tentativa {tentativa}: {e}")
+                    time.sleep(3 * tentativa)
+                if dados is None:
+                    print(f"  [API ERRO] Página {page} falhou 4 vezes. Busca incompleta descartada; mantendo os últimos dados completos.")
+                    falhou = True
+                    break
+                linhas = dados.get("rows", [])
+                if not linhas:
+                    break
+                registros.extend(linhas)
+                print(f"  [API] {criterio.split('|')[0].strip()} página {page}: {len(linhas)} registros (acumulado: {len(registros)})")
+                page += 1
+            if falhou:
                 break
-
-            linhas = dados.get("rows", [])
-            if not linhas:
-                print(f"  [API] Fim da paginação na página {page}.")
-                break
-            registros.extend(linhas)
-            print(f"  [API] Página {page}: {len(linhas)} registros recebidos (Total acumulado: {len(registros)})")
-            page += 1
+            time.sleep(0.5)
+        if falhou:
+            registros = []
+        else:
+            unicos = {}
+            for r in registros:
+                unicos[r.get("id")] = r   # junta as duas buscas sem repetir
+            registros = list(unicos.values())
 
     # Se a API falhou ou retornou 0, usa o backup local CSV
     if not registros:
